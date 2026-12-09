@@ -1,0 +1,8 @@
+XCL-MOD-TXT/1
+NAME=Example Mod
+VERSION=1.0.0
+AUTHOR=XCL Community
+TYPE=js
+
+// Replace this with your mod JavaScript.
+console.log("Example Mod loaded");
