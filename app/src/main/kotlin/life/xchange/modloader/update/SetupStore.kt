@@ -15,6 +15,8 @@ class SetupStore(context: Context) {
     private val profileFile = File(root, "installed-mods.txt")
     private val legacyProfileFile = File(root, "profile.json")
     private val manifestFile = File(root, "assets.txt")
+    private val reportsDir = File(context.applicationContext.filesDir, "reports").apply { mkdirs() }
+    private val modListLogFile = File(reportsDir, "latest-mod-list.txt")
 
     /** Copy of the patched HTML taken right before an update, used to roll back a failed one. */
     val outputBackup = File(root, "output_prev.html")
@@ -75,7 +77,37 @@ class SetupStore(context: Context) {
             .put("mods", arr)
             .put("updatedAt", p.updatedAt)
         atomicWrite(profileFile, o.toString())
+        writeModListLog(p)
     }
+
+    /** A durable, human-readable snapshot of the exact mod set in the last successful build. */
+    fun writeModListLog(p: SetupProfile) {
+        val text = buildString {
+            appendLine("XCL MOD INSTALLATION LIST")
+            appendLine("Generated: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())}")
+            appendLine("Stock game HTML: ${p.gameName}")
+            appendLine("Modded HTML URI: ${p.outputUri}")
+            appendLine("Total mods: ${p.mods.size}")
+            appendLine("--------------------------------------------------")
+            p.mods.forEachIndexed { index, mod ->
+                appendLine("${index + 1}. ${mod.displayName}")
+                appendLine("   ID: ${mod.slot}")
+                appendLine("   Version: ${ModMatcher.version(mod.displayName) ?: "unknown"}")
+                appendLine("   Enabled: ${mod.enabled}")
+                appendLine("   Library file: ${mod.libraryFile}")
+                appendLine("   Installed at: ${mod.installedAt}")
+            }
+            appendLine("--------------------------------------------------")
+            appendLine("This list is generated only after a successful Patch & Install or update commit.")
+        }
+        atomicWrite(modListLogFile, text)
+    }
+
+    fun latestModListLog(): File = modListLogFile
+
+    fun readModListLog(): String? = try {
+        if (modListLogFile.isFile) modListLogFile.readText() else null
+    } catch (_: Throwable) { null }
 
     private fun JSONObject.str(key: String): String? =
         if (isNull(key)) null else optString(key).ifEmpty { null }
@@ -133,6 +165,7 @@ class SetupStore(context: Context) {
         profileFile.delete()
         legacyProfileFile.delete()
         manifestFile.delete()
+        modListLogFile.delete()
         outputBackup.delete()
         library.listFiles()?.forEach { it.delete() }
     }

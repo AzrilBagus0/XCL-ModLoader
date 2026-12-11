@@ -233,6 +233,14 @@ object UpdateEngine {
             check(saved.outputUri == outputUri.toString()) {
                 "Saved setup verification failed: output HTML location does not match."
             }
+            store.writeModListLog(saved)
+            log("Updated mod-list log saved: ${store.latestModListLog().name} (${saved.mods.size} mod(s)).")
+            log("========== CURRENT INSTALLED MOD LIST ==========")
+            saved.mods.forEachIndexed { index, mod ->
+                val version = ModMatcher.version(mod.displayName) ?: "unknown"
+                log("${index + 1}. ${mod.displayName} | ID=${mod.slot} | version=$version | enabled=${mod.enabled}")
+            }
+            log("========== END CURRENT MOD LIST ==========")
         } catch (t: Throwable) {
             try {
                 store.saveProfile(profile)
