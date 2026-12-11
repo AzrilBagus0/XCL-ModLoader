@@ -154,6 +154,11 @@ fun MainActivity.ModLoaderScreen() {
     var gameFolderUri by remember { mutableStateOf<Uri?>(null) }
     var gameFolderName by remember { mutableStateOf<String?>(null) }
     val mods = remember { mutableStateListOf<ModItem>() }
+    val store = remember { SetupStore(this) }
+    val updateSettings = remember { UpdateSettings(this) }
+    var profile by remember { mutableStateOf(store.loadProfile()) }
+    var pendingAddUpdates by remember { mutableStateOf<List<Pair<Uri, String>>>(emptyList()) }
+    var applyingQueuedAddUpdates by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf<String?>(null) }
     var logExpanded by remember { mutableStateOf(true) }
     var rollbackBusy by remember { mutableStateOf(false) }
@@ -211,28 +216,39 @@ fun MainActivity.ModLoaderScreen() {
     }
     val pickMods = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
-            var ok = 0
-            var failed = 0
-            for ((n, uri) in uris.withIndex()) {
-                val name = displayName(uri)
-                adding = "Adding ${n + 1}/${uris.size}"
+        val saved = profile
+        if (saved != null) {
+            val candidates = uris.map { uri ->
                 try {
-                    val f = withContext(Dispatchers.IO) { PatchWorker.stageToCache(this@ModLoaderScreen, uri, name) }
-                    mods += ModItem(name, f)
-                    ok++
-                    JobBus.log("Added $name (${f.length() / 1024} KB)")
-                } catch (e: Throwable) {
-                    failed++
-                    JobBus.log("Could not add $name: ${e::class.simpleName}: ${e.message}")
-                }
+                    contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: Throwable) { }
+                uri to displayName(uri)
             }
-            adding = null
-            JobBus.log(
-                "Done: $ok of ${uris.size} added" +
-                    (if (failed > 0) ", $failed failed" else "") +
-                    ". Total: ${mods.size}",
-            )
+            pendingAddUpdates = (pendingAddUpdates + candidates)
+                .distinctBy { (uri, name) -> uri.toString() + "|" + name }
+            val matched = candidates.count { (_, name) -> saved.mods.any { it.slot == ModMatcher.slotKey(name) } }
+            val added = candidates.size - matched
+            JobBus.log("${candidates.size} mod file(s) queued: $matched match installed mods for replacement; $added are new mods. Review them in Updates, then create a new HTML.")
+        } else {
+            scope.launch {
+                var ok = 0
+                var failed = 0
+                for ((n, uri) in uris.withIndex()) {
+                    val name = displayName(uri)
+                    adding = "Adding ${n + 1}/${uris.size}"
+                    try {
+                        val f = withContext(Dispatchers.IO) { PatchWorker.stageToCache(this@ModLoaderScreen, uri, name) }
+                        mods += ModItem(name, f)
+                        ok++
+                        JobBus.log("Added $name (${f.length() / 1024} KB)")
+                    } catch (e: Throwable) {
+                        failed++
+                        JobBus.log("Could not add $name: ${e::class.simpleName}: ${e.message}")
+                    }
+                }
+                adding = null
+                JobBus.log("Done: $ok of ${uris.size} added" + (if (failed > 0) ", $failed failed" else "") + ". Total: ${mods.size}")
+            }
         }
     }
 
@@ -286,10 +302,7 @@ fun MainActivity.ModLoaderScreen() {
         }
     }
 
-    // ── Update modded game (saved setup, watched folder, one-tap rebuild) ──
-    val store = remember { SetupStore(this) }
-    val updateSettings = remember { UpdateSettings(this) }
-    var profile by remember { mutableStateOf(store.loadProfile()) }
+    // ── Saved setup, mod update and rebuild workflow ──
     var rollbackRefresh by remember { mutableIntStateOf(0) }
     var confirmRollbackRestore by remember { mutableStateOf(false) }
     var confirmRollbackDelete by remember { mutableStateOf(false) }
@@ -352,6 +365,7 @@ fun MainActivity.ModLoaderScreen() {
     var directAccess by remember { mutableStateOf(updateSettings.directAccess) }
     var allFiles by remember { mutableStateOf(PatchWorker.hasAllFilesAccess()) }
     var resumeTick by remember { mutableIntStateOf(0) }
+    var manualScanRequested by remember { mutableStateOf(false) }
     var autoTried by remember { mutableStateOf(setOf<String>()) }
     var wasBusy by remember { mutableStateOf(false) }
     var staging by remember { mutableStateOf(false) }
@@ -368,7 +382,13 @@ fun MainActivity.ModLoaderScreen() {
     }
 
     LaunchedEffect(busy) {
-        if (wasBusy && !busy) profile = store.loadProfile()
+        if (wasBusy && !busy) {
+            val refreshed = store.loadProfile()
+            val setupChanged = refreshed != null && refreshed.updatedAt != profile?.updatedAt
+            if (applyingQueuedAddUpdates && setupChanged) pendingAddUpdates = emptyList()
+            applyingQueuedAddUpdates = false
+            profile = refreshed
+        }
         wasBusy = busy
     }
 
@@ -380,6 +400,10 @@ fun MainActivity.ModLoaderScreen() {
         outputOverride: Uri? = null,
     ) {
         if (JobBus.isBusy() || staging || rollbackBusy) return
+        if (outputOverride == null) {
+            JobBus.log("Choose a new HTML output file before applying updates. The installed HTML is never overwritten by this workflow.")
+            return
+        }
         scope.launch {
             staging = true
             try {
@@ -397,7 +421,14 @@ fun MainActivity.ModLoaderScreen() {
                             else (a.first.lastPathSegment ?: a.second).compareTo(b.first.lastPathSegment ?: b.second)
                         } ?: continue
                         val (uri, name) = chosen
-                        val isNew = saved?.mods?.none { it.slot == slot } ?: true
+                        val installed = saved?.mods?.firstOrNull { it.slot == slot }
+                        val oldVersion = installed?.let { ModMatcher.version(it.displayName) }
+                        val newVersion = ModMatcher.version(name)
+                        if (oldVersion != null && newVersion != null && CompatibilityChecker.compare(newVersion, oldVersion) < 0) {
+                            JobBus.log("Skipped downgrade for ${installed?.displayName ?: slot}: selected $name is older than the installed version.")
+                            continue
+                        }
+                        val isNew = installed == null
                         out += Replacement(slot, name, stage(uri, name), isNew)
                     }
                     out
@@ -424,10 +455,12 @@ fun MainActivity.ModLoaderScreen() {
         }
     }
 
-    LaunchedEffect(profile?.updatedAt, profile?.updatesFolderUri, resumeTick, busy) {
+    LaunchedEffect(profile?.updatedAt, profile?.updatesFolderUri, resumeTick, busy, autoApply) {
         val p = profile
         val folder = p?.updatesFolderUri
         if (p == null || folder == null || busy) return@LaunchedEffect
+        if (!autoApply && !manualScanRequested) return@LaunchedEffect
+        manualScanRequested = false
         scanning = true
         val found = withContext(Dispatchers.IO) {
             try {
@@ -442,12 +475,9 @@ fun MainActivity.ModLoaderScreen() {
         detected = found
         if (found.isNotEmpty()) {
             val sig = found.joinToString("|") { "${it.slot}:${it.newName}:${it.modified}" }
-            if (autoApply && sig !in autoTried) {
+            if (sig !in autoTried) {
                 autoTried = autoTried + sig
-                JobBus.log("Auto-update: ${found.size} newer mod file(s) found — starting.")
-                beginUpdate(found)
-            } else {
-                JobBus.log("Found ${found.size} newer mod file(s) in the updates folder.")
+                JobBus.log("Found ${found.size} newer mod file(s). Open Updates to review and create a separate updated HTML.")
             }
         }
     }
@@ -463,22 +493,54 @@ fun MainActivity.ModLoaderScreen() {
             profile = store.loadProfile()
         }
     }
-    val pickUpdateFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) beginUpdate(emptyList(), uris.map { it to displayName(it) })
+    var pendingModUpdates by remember {
+        mutableStateOf<Pair<List<DetectedUpdate>, List<Pair<Uri, String>>>?>(null)
     }
-    val pickNewGame = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val p = profile
-        if (uri != null && p != null) {
-            try {
-                contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: Throwable) {
+    val createModUpdateOutput = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/html"),
+    ) { out ->
+        val pending = pendingModUpdates
+        pendingModUpdates = null
+        val saved = profile
+        if (out != null && pending != null && saved != null) {
+            if (out.toString() == saved.outputUri) {
+                applyingQueuedAddUpdates = false
+                JobBus.log("Choose a new HTML filename. The currently installed modded HTML is protected.")
+            } else {
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        out,
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
+                } catch (_: Throwable) { }
+                JobBus.log("Creating a separate updated HTML. The previous modded HTML will remain untouched.")
+                beginUpdate(pending.first, pending.second, outputOverride = out)
             }
-            val name = displayName(uri)
-            JobBus.log("New game file selected: $name — rebuilding with the saved mods. The current setup will only change after success.")
-            beginUpdate(emptyList(), rebuildOnly = true, gameOverride = uri to name)
+        } else {
+            applyingQueuedAddUpdates = false
+            JobBus.log("Mod update cancelled. The installed HTML was not changed.")
         }
     }
 
+    fun requestModUpdateOutput(
+        updates: List<DetectedUpdate>,
+        manual: List<Pair<Uri, String>>,
+    ) {
+        val saved = profile ?: run {
+            JobBus.log("Create and save a modded game setup before updating installed mods.")
+            return
+        }
+        if (busy || staging || rollbackBusy) return
+        pendingModUpdates = updates to manual
+        applyingQueuedAddUpdates = manual.isNotEmpty() && manual == pendingAddUpdates
+        val base = saved.gameName.substringBeforeLast('.', saved.gameName)
+        createModUpdateOutput.launch("${base}_mods-updated.html")
+    }
+
+    val pickUpdateFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) requestModUpdateOutput(emptyList(), uris.map { it to displayName(it) })
+    }
     // New game HTML -> brand-new modded file (the previous modded HTML is left untouched).
     var pendingNewGame by remember { mutableStateOf<Uri?>(null) }
     val createNewModded = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { out ->
@@ -553,6 +615,7 @@ fun MainActivity.ModLoaderScreen() {
     val canBuild = gameUri != null && gameFolderUri != null && mods.any { it.enabled } && !busy && !rollbackBusy && adding == null
     val totalMb = mods.sumOf { it.file.length() } / (1024 * 1024)
     val enabledCount = mods.count { it.enabled }
+    var selectedTab by remember { mutableIntStateOf(0) }
 
     Scaffold(
         topBar = {
@@ -623,6 +686,7 @@ fun MainActivity.ModLoaderScreen() {
                             Spacer(Modifier.height(10.dp))
                         }
                     }
+                    if (selectedTab == 0) {
                     Button(
                         onClick = { requestStartJob() },
                         enabled = canBuild || pendingStart,
@@ -641,6 +705,7 @@ fun MainActivity.ModLoaderScreen() {
                             maxLines = 1,
                         )
                     }
+                    }
                 }
             }
         },
@@ -653,6 +718,17 @@ fun MainActivity.ModLoaderScreen() {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            TabRow(selectedTabIndex = selectedTab) {
+                listOf("Build", "Mods", "Updates", "Tools").forEachIndexed { index, label ->
+                    Tab(
+                        selected = selectedTab == index,
+                        onClick = { selectedTab = index },
+                        text = { Text(label, maxLines = 1) },
+                    )
+                }
+            }
+
+            if (selectedTab == 0) {
             // Game
             SectionCard(title = "Game") {
                 SelectRow(
@@ -668,35 +744,11 @@ fun MainActivity.ModLoaderScreen() {
                     enabled = !busy,
                     onClick = { pickGameFolder.launch(null) },
                 )
-                Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = { requestStartJob() },
-                    enabled = canBuild,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text("Create New Modded Game")
-                }
-                Spacer(Modifier.height(8.dp))
-                FilledTonalButton(
-                    onClick = { requestSafeUpdateOutput() },
-                    enabled = profile != null && !busy && !staging && !rollbackBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text("Update Game Version (save new HTML)")
-                }
-                Text(
-                    if (profile == null) {
-                        "Create a modded game first to enable saved-setup updates."
-                    } else {
-                        "Use this after downloading a newer X-Change Life game HTML. Your saved mods are applied to the new game, and the current modded HTML stays untouched."
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
 
+            }
+
+            if (selectedTab == 1) {
             // Mods
             SectionCard(
                 title = "Mods",
@@ -716,7 +768,7 @@ fun MainActivity.ModLoaderScreen() {
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text(adding ?: if (mods.isEmpty()) "Add mods" else "Add more mods")
+                    Text(adding ?: if (profile != null) "Add / Update Mod Files" else if (mods.isEmpty()) "Add mods for new game" else "Add more mods")
                 }
 
                 if (mods.isNotEmpty()) {
@@ -749,7 +801,39 @@ fun MainActivity.ModLoaderScreen() {
                     }
                 }
             }
+                val installedProfile = profile
+                SectionCard(title = "Installed Mods · Linked to Saved HTML") {
+                    if (installedProfile == null) {
+                        Text(
+                            "No saved modded HTML is registered yet. Create your first modded game in Build. After that, Add / Update Mod Files will match files against the installed list.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text("${installedProfile.mods.size} registered mod(s) · ${installedProfile.gameName}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        installedProfile.mods.forEach { installed ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(installed.displayName, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(if (installed.enabled) "Enabled · saved in mod library" else "Disabled · saved in mod library", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(if (installed.enabled) "ON" else "OFF", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                        Text(
+                            "XCL matches incoming files by stable mod name. Matching files replace the old version; unmatched files are added as new mods. Review the list in Updates before rebuilding.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
 
+            if (selectedTab == 2) {
             // Update modded game
             SectionCard(
                 title = "Update Installed Mods",
@@ -772,6 +856,34 @@ fun MainActivity.ModLoaderScreen() {
                     )
                 } else {
                     val libMb = remember(p.updatedAt) { store.librarySize() / (1024 * 1024) }
+                    if (pendingAddUpdates.isNotEmpty()) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("New mod files ready to match", fontWeight = FontWeight.SemiBold)
+                                pendingAddUpdates.forEach { (_, fileName) ->
+                                    val old = p.mods.firstOrNull { it.slot == ModMatcher.slotKey(fileName) }
+                                    Text(
+                                        if (old != null) "Replace ${old.displayName} → $fileName" else "Add new mod: $fileName",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Button(
+                                    onClick = { requestModUpdateOutput(emptyList(), pendingAddUpdates) },
+                                    enabled = !busy && !staging && !rollbackBusy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text("Apply Matches & Create New Game HTML") }
+                                TextButton(onClick = { pendingAddUpdates = emptyList() }, enabled = !busy && !staging) {
+                                    Text("Clear queued files")
+                                }
+                                Text("The existing modded HTML is kept unchanged.", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
                     val cacheBytes = remember(rollbackRefresh) { CacheCleaner.temporaryCacheSize(this@ModLoaderScreen) }
                     val cacheMb = "%.1f".format(cacheBytes / (1024.0 * 1024.0))
                     val folderLabel = remember(p.updatesFolderUri) {
@@ -805,11 +917,11 @@ fun MainActivity.ModLoaderScreen() {
                         }
                         Spacer(Modifier.height(8.dp))
                         Button(
-                            onClick = { beginUpdate(detected) },
+                            onClick = { requestModUpdateOutput(detected, emptyList()) },
                             enabled = !busy && !staging,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                        ) { Text("Update Installed Mods (${detected.size})") }
+                        ) { Text("Replace Mods & Create Updated HTML (${detected.size})") }
                     } else if (p.updatesFolderUri != null && !scanning) {
                         Text(
                             "No newer mod files found in that folder.",
@@ -821,7 +933,7 @@ fun MainActivity.ModLoaderScreen() {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         FilledTonalButton(
-                            onClick = { resumeTick++ },
+                            onClick = { manualScanRequested = true; resumeTick++ },
                             enabled = !busy && p.updatesFolderUri != null,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
@@ -835,38 +947,8 @@ fun MainActivity.ModLoaderScreen() {
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         ) { Text("Choose Updated Mod Files") }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "GAME VERSION UPDATE — choose a newer original X-Change Life HTML, then rebuild your saved mods against it. This does not update mod files.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        FilledTonalButton(
-                            onClick = { pickNewGame.launch(arrayOf("*/*")) },
-                            enabled = !busy && !staging,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                        ) { Text("Select New Game HTML") }
-                        FilledTonalButton(
-                            onClick = { beginUpdate(emptyList(), rebuildOnly = true) },
-                            enabled = !busy && !staging,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                        ) { Text("Rebuild with Current Game & Mods") }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    FilledTonalButton(
-                        onClick = { pickNewGameForNewFile.launch(arrayOf("*/*")) },
-                        enabled = !busy && !staging,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                    ) { Text("Update X-Change Life Game → Save as New HTML") }
                     ToggleRow(
-                        label = "Auto-update when a newer mod file is found (checked when the app opens)",
+                        label = "Automatically check for newer mod files when the app opens",
                         checked = autoApply,
                         enabled = !busy,
                         onChange = { autoApply = it; updateSettings.autoApply = it },
@@ -925,7 +1007,29 @@ fun MainActivity.ModLoaderScreen() {
                     ) { Text("Clear temporary cache & free up to ${cacheMb} MB") }
                 }
             }
+                SectionCard(title = "Update X-Change Life Game") {
+                    Text(
+                        "Use this only when you downloaded a newer original X-Change Life HTML. Your saved mod versions are applied to the new game file. This does not update mod files.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    FilledTonalButton(
+                        onClick = { pickNewGameForNewFile.launch(arrayOf("*/*")) },
+                        enabled = profile != null && !busy && !staging,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) { Text("Select New Game HTML & Create Updated Copy") }
+                    OutlinedButton(
+                        onClick = { requestSafeUpdateOutput() },
+                        enabled = profile != null && !busy && !staging && !rollbackBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) { Text("Rebuild Current Game & Mods as New HTML") }
+                }
+            }
 
+            if (selectedTab == 3) {
             // Temporary rollback manager — private app storage, no root required.
             SectionCard(
                 title = "Temporary rollback manager",
@@ -1100,8 +1204,10 @@ fun MainActivity.ModLoaderScreen() {
                 }
             }
 
+            }
+
             Text(
-                "Runs in the background. Cache is cleared after a successful install.",
+                "Use Build to create a game, Mods to manage files, Updates to replace versions, and Tools for recovery and logs.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 8.dp),
