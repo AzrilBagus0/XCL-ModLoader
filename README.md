@@ -120,3 +120,7 @@ The main screen includes a rollback manager for the app-private `output_prev.htm
 - Existing `.xcl` and `.zip` mods remain supported. A `.txt` file contains source text only; use `.xcl` or `.zip` for bundled images, audio, or video assets.
 
 See [docs/TEXT_MOD_FORMAT.md](docs/TEXT_MOD_FORMAT.md) and [the example text mod](docs/examples/Example-Mod.txt).
+
+### Delete saved mod source files without deleting your setup
+
+The **Updates** tab also has a separate **Delete all saved mod files** action. It removes the private source copies in the app's mod library to reclaim storage, but keeps the installed game HTML, stock-game reference, saved setup, installed-mod names/versions, last-install log, asset manifest, and rollback backup. This action is permanent. After using it, the saved mod list remains visible as metadata, but each mod source must be imported again before that mod can be used for a future rebuild or update. The action requires explicit confirmation.
