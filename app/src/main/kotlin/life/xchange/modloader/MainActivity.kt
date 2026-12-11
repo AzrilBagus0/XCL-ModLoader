@@ -39,6 +39,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import life.xchange.modloader.update.CompatibilityChecker
 import life.xchange.modloader.update.DetectedUpdate
 import life.xchange.modloader.update.ModMatcher
+import life.xchange.modloader.update.ModdedHtmlInspector
 import life.xchange.modloader.update.Replacement
 import life.xchange.modloader.update.SetupStore
 import life.xchange.modloader.update.StaleAssetCleaner
@@ -157,6 +158,13 @@ fun MainActivity.ModLoaderScreen() {
     val store = remember { SetupStore(this) }
     val updateSettings = remember { UpdateSettings(this) }
     var profile by remember { mutableStateOf(store.loadProfile()) }
+    // The Updates tab deliberately asks for both source files, in order: stock HTML, then
+    // the previous XCL-modded HTML. These are separate from the first-time Build workflow.
+    var updateStockHtml by remember { mutableStateOf<Uri?>(null) }
+    var updateModdedHtml by remember { mutableStateOf<Uri?>(null) }
+    var updateModdedHtmlVerified by remember { mutableStateOf(false) }
+    var updateModdedScanSummary by remember { mutableStateOf<String?>(null) }
+    var updateEmbeddedMods by remember { mutableStateOf<List<String>>(emptyList()) }
     var pendingAddUpdates by remember { mutableStateOf<List<Pair<Uri, String>>>(emptyList()) }
     var applyingQueuedAddUpdates by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf<String?>(null) }
@@ -381,6 +389,14 @@ fun MainActivity.ModLoaderScreen() {
         onDispose { lifecycle.removeObserver(obs) }
     }
 
+    LaunchedEffect(profile?.updatedAt) {
+        updateStockHtml = null
+        updateModdedHtml = null
+        updateModdedHtmlVerified = false
+        updateModdedScanSummary = null
+        updateEmbeddedMods = emptyList()
+    }
+
     LaunchedEffect(busy) {
         if (wasBusy && !busy) {
             val refreshed = store.loadProfile()
@@ -503,9 +519,9 @@ fun MainActivity.ModLoaderScreen() {
         pendingModUpdates = null
         val saved = profile
         if (out != null && pending != null && saved != null) {
-            if (out.toString() == saved.outputUri) {
+            if (out.toString() == saved.outputUri || out == updateModdedHtml || out == updateStockHtml) {
                 applyingQueuedAddUpdates = false
-                JobBus.log("Choose a new HTML filename. The currently installed modded HTML is protected.")
+                JobBus.log("Choose a different output filename. Stock and previous modded HTML files must remain unchanged.")
             } else {
                 try {
                     contentResolver.takePersistableUriPermission(
@@ -514,8 +530,18 @@ fun MainActivity.ModLoaderScreen() {
                             android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
                     )
                 } catch (_: Throwable) { }
-                JobBus.log("Creating a separate updated HTML. The previous modded HTML will remain untouched.")
-                beginUpdate(pending.first, pending.second, outputOverride = out)
+                JobBus.log("Creating a separate updated HTML from the selected stock HTML. The previous modded HTML will remain untouched.")
+                val stock = updateStockHtml
+                if (stock == null) {
+                    JobBus.log("Stock HTML selection was lost. Select it again before updating.")
+                } else {
+                    beginUpdate(
+                        pending.first,
+                        pending.second,
+                        gameOverride = stock to displayName(stock),
+                        outputOverride = out,
+                    )
+                }
             }
         } else {
             applyingQueuedAddUpdates = false
@@ -531,15 +557,89 @@ fun MainActivity.ModLoaderScreen() {
             JobBus.log("Create and save a modded game setup before updating installed mods.")
             return
         }
+        if (updateStockHtml == null) {
+            JobBus.log("Step 1/2: select the stock/original X-Change Life HTML first.")
+            return
+        }
+        if (updateModdedHtml == null || !updateModdedHtmlVerified) {
+            JobBus.log("Step 2/2: select and scan the previous XCL-modded HTML before choosing new mods.")
+            return
+        }
         if (busy || staging || rollbackBusy) return
         pendingModUpdates = updates to manual
         applyingQueuedAddUpdates = manual.isNotEmpty() && manual == pendingAddUpdates
-        val base = saved.gameName.substringBeforeLast('.', saved.gameName)
+        val stockName = updateStockHtml?.let { displayName(it) } ?: saved.gameName
+        val base = stockName.substringBeforeLast('.', stockName)
         createModUpdateOutput.launch("${base}_mods-updated.html")
     }
 
     val pickUpdateFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) requestModUpdateOutput(emptyList(), uris.map { it to displayName(it) })
+        if (uris.isNotEmpty()) {
+            val selected = uris.map { uri ->
+                try { contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Throwable) { }
+                uri to displayName(uri)
+            }
+            pendingAddUpdates = (pendingAddUpdates + selected).distinctBy { it.first.toString() }
+            JobBus.log("Queued ${selected.size} new/update mod file(s). Review the detected replacements, then tap Replace Old Mods & Install New HTML.")
+        }
+    }
+    val pickUpdateStockHtml = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try { contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Throwable) { }
+            scope.launch {
+                val check = withContext(Dispatchers.IO) {
+                    ModdedHtmlInspector.inspect(this@ModLoaderScreen, uri, emptyList())
+                }
+                if (check.readable && check.hasModdedMarker) {
+                    updateStockHtml = null
+                    updateModdedHtml = null
+                    updateModdedHtmlVerified = false
+                    updateModdedScanSummary = null
+                    updateEmbeddedMods = emptyList()
+                    JobBus.log("The selected file appears to be an already-modded HTML, not the stock/original game. Choose the stock HTML first.")
+                } else if (!check.readable) {
+                    JobBus.log("Cannot read the selected stock HTML. Choose another file and grant access.")
+                } else {
+                    updateStockHtml = uri
+                    updateModdedHtml = null
+                    updateModdedHtmlVerified = false
+                    updateModdedScanSummary = null
+                    updateEmbeddedMods = emptyList()
+                    JobBus.log("Update step 1/2 selected: stock HTML ${displayName(uri)}. Next select the previous modded HTML.")
+                }
+            }
+        }
+    }
+    val pickUpdateModdedHtml = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try { contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Throwable) { }
+            updateModdedHtml = uri
+            updateModdedHtmlVerified = false
+            updateEmbeddedMods = emptyList()
+            updateModdedScanSummary = "Scanning previous modded HTML…"
+            scope.launch {
+                val savedMods = profile?.mods.orEmpty()
+                val result = withContext(Dispatchers.IO) {
+                    ModdedHtmlInspector.inspect(this@ModLoaderScreen, uri, savedMods)
+                }
+                val verified = result.readable && result.hasModListPassage && result.hasModdedMarker
+                updateModdedHtmlVerified = verified
+                updateEmbeddedMods = result.embeddedModNames
+                updateModdedScanSummary = when {
+                    !result.readable -> "Could not read this HTML. Choose a readable modded HTML file."
+                    !result.hasModListPassage || !result.hasModdedMarker -> "XCL mod-list markers were not found. Choose the HTML created by XCL Patch & Install."
+                    else -> "XCL mod-list found. ${result.embeddedModNames.size} mod name(s) read from the HTML; ${savedMods.size} saved source file(s) in the last-install log. Ready for new mod files."
+                }
+                JobBus.log("Previous HTML scan: ${displayName(uri)}")
+                JobBus.log("XCL mod-list passage: ${result.hasModListPassage}; modded marker: ${result.hasModdedMarker}; embedded names read: ${result.embeddedModNames.size}; matched saved filenames: ${result.matchedNames.size}/${savedMods.size}.")
+                result.embeddedModNames.forEachIndexed { index, name -> JobBus.log("HTML OLD MOD ${index + 1}: $name") }
+                if (verified) {
+                    JobBus.log("Previous installation mod list loaded from the last Patch & Install log. Add the new mod files now.")
+                } else {
+                    JobBus.log("Update scan stopped: selected HTML does not contain the expected XCL mod-list markers.")
+                }
+            }
+        }
     }
     // New game HTML -> brand-new modded file (the previous modded HTML is left untouched).
     var pendingNewGame by remember { mutableStateOf<Uri?>(null) }
@@ -856,6 +956,56 @@ fun MainActivity.ModLoaderScreen() {
                     )
                 } else {
                     val libMb = remember(p.updatedAt) { store.librarySize() / (1024 * 1024) }
+                    Text(
+                        "Follow these steps in order. This is separate from first-time Patch & Install.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("STEP 1 · STOCK / ORIGINAL HTML", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
+                    SelectRow(
+                        label = updateStockHtml?.let { displayName(it) } ?: "Select stock/original X-Change Life HTML",
+                        placeholder = updateStockHtml == null,
+                        enabled = !busy && !staging,
+                        onClick = { pickUpdateStockHtml.launch(arrayOf("text/html", "text/*", "application/octet-stream", "*/*")) },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("STEP 2 · PREVIOUS MODDED HTML", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
+                    SelectRow(
+                        label = updateModdedHtml?.let { displayName(it) } ?: "Select previously modded HTML",
+                        placeholder = updateModdedHtml == null,
+                        enabled = !busy && !staging && updateStockHtml != null,
+                        onClick = { pickUpdateModdedHtml.launch(arrayOf("text/html", "text/*", "application/octet-stream", "*/*")) },
+                    )
+                    updateModdedScanSummary?.let { summary ->
+                        Text(
+                            summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (updateModdedHtmlVerified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 5.dp),
+                        )
+                    }
+                    if (updateModdedHtmlVerified) {
+                        Text("OLD MOD LIST · FROM LAST SUCCESSFUL PATCH & INSTALL", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
+                        if (updateEmbeddedMods.isNotEmpty()) {
+                            updateEmbeddedMods.forEach { embeddedName ->
+                                Text("• $embeddedName", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else if (p.mods.isNotEmpty()) {
+                            Text("The HTML contains the XCL marker, but no readable mod names were extracted. Showing the saved last-install registry:", style = MaterialTheme.typography.labelSmall)
+                            p.mods.forEach { oldMod ->
+                                Text("• ${oldMod.displayName}  ${if (oldMod.enabled) "[ON]" else "[OFF]"}", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else {
+                            Text("No saved mods in the last installation log.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Text(
+                        "STEP 3 · ADD NEW / UPDATED MODS",
+                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
                     if (pendingAddUpdates.isNotEmpty()) {
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
@@ -874,9 +1024,9 @@ fun MainActivity.ModLoaderScreen() {
                                 }
                                 Button(
                                     onClick = { requestModUpdateOutput(emptyList(), pendingAddUpdates) },
-                                    enabled = !busy && !staging && !rollbackBusy,
+                                    enabled = !busy && !staging && !rollbackBusy && updateModdedHtmlVerified && updateStockHtml != null,
                                     modifier = Modifier.fillMaxWidth(),
-                                ) { Text("Apply Matches & Create New Game HTML") }
+                                ) { Text("Replace Old Mods & Install New HTML") }
                                 TextButton(onClick = { pendingAddUpdates = emptyList() }, enabled = !busy && !staging) {
                                     Text("Clear queued files")
                                 }
@@ -890,11 +1040,11 @@ fun MainActivity.ModLoaderScreen() {
                         p.updatesFolderUri?.let { DocumentFile.fromTreeUri(this@ModLoaderScreen, Uri.parse(it))?.name }
                     }
                     Text(
-                        "${p.gameName} · ${p.mods.count { it.enabled }} mod(s) saved · ${libMb} MB",
+                        "Last Patch & Install: ${p.gameName} · ${p.mods.count { it.enabled }} mod(s) saved · ${libMb} MB",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        "This section is for mod files only. Replace older mod versions here without changing your X-Change Life game version.",
+                        "The last successful Patch & Install saved a mod-list log. Select stock HTML, then the old modded HTML; XCL scans its embedded mod-list markers before matching replacements.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -918,10 +1068,10 @@ fun MainActivity.ModLoaderScreen() {
                         Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = { requestModUpdateOutput(detected, emptyList()) },
-                            enabled = !busy && !staging,
+                            enabled = !busy && !staging && updateModdedHtmlVerified && updateStockHtml != null,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                        ) { Text("Replace Mods & Create Updated HTML (${detected.size})") }
+                        ) { Text("Replace Old Mods & Install New HTML (${detected.size})") }
                     } else if (p.updatesFolderUri != null && !scanning) {
                         Text(
                             "No newer mod files found in that folder.",
@@ -941,7 +1091,7 @@ fun MainActivity.ModLoaderScreen() {
                         ) { Text("Check for Mod Updates") }
                         FilledTonalButton(
                             onClick = { pickUpdateFiles.launch(arrayOf("*/*")) },
-                            enabled = !busy && !staging,
+                            enabled = !busy && !staging && updateModdedHtmlVerified && updateStockHtml != null,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),

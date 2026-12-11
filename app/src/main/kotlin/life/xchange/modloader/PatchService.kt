@@ -140,10 +140,27 @@ class PatchService : Service() {
                     val saved = setupStore.loadProfile()
                         ?: error("Setup profile disappeared after saving.")
                     JobBus.log("SETUP SAVED AND VERIFIED: ${saved.gameName}; ${saved.mods.size} mod(s); output HTML recorded.")
-                    saved.mods.forEach { mod ->
-                        JobBus.log("SAVED MOD: ${mod.displayName} (${mod.libraryFile})")
+                    JobBus.log("========== LAST PATCH & INSTALL MOD LIST ==========")
+                    saved.mods.forEachIndexed { index, mod ->
+                        val version = life.xchange.modloader.update.ModMatcher.version(mod.displayName) ?: "unknown"
+                        JobBus.log("${index + 1}. ${mod.displayName} | ID=${mod.slot} | version=$version | enabled=${mod.enabled}")
                     }
-                    JobBus.log("Next time use ‘Update modded game’ to replace mod versions or rebuild with a newer game HTML.")
+                    JobBus.log("Mod list saved to: ${setupStore.latestModListLog().absolutePath}")
+                    try {
+                        val report = File(applicationContext.filesDir, "reports/latest-install-report.txt")
+                        if (report.isFile) {
+                            report.appendText("\n\n========== LAST PATCH & INSTALL MOD LIST ==========\n")
+                            saved.mods.forEachIndexed { index, mod ->
+                                val version = life.xchange.modloader.update.ModMatcher.version(mod.displayName) ?: "unknown"
+                                report.appendText("${index + 1}. ${mod.displayName} | ID=${mod.slot} | version=$version | enabled=${mod.enabled}\n")
+                            }
+                            report.appendText("========== END MOD LIST ==========\n")
+                        }
+                    } catch (t: Throwable) {
+                        JobBus.log("Warning: could not append the mod list to the install report: ${t.message}")
+                    }
+                    JobBus.log("========== END MOD LIST ==========")
+                    JobBus.log("Next time open Updates: select the stock HTML, then the previous modded HTML, scan the saved mod list, add updated mods, and create a new HTML.")
                     setupOk = true
                 } catch (t: Throwable) {
                     JobBus.log("Could not save setup for updates: ${t::class.simpleName}: ${t.message}")
