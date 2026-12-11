@@ -12,8 +12,8 @@ android {
         applicationId = "life.xchange.modloader"
         minSdk = 24
         targetSdk = 34
-        versionCode = 10
-        versionName = "3.6.0-safe-workflows"
+        versionCode = 11
+        versionName = "3.7.0-tabbed-workflows"
     }
 
     buildTypes {
