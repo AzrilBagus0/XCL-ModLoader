@@ -314,6 +314,7 @@ fun MainActivity.ModLoaderScreen() {
     var rollbackRefresh by remember { mutableIntStateOf(0) }
     var confirmRollbackRestore by remember { mutableStateOf(false) }
     var confirmRollbackDelete by remember { mutableStateOf(false) }
+    var confirmDeleteSavedModSources by remember { mutableStateOf(false) }
     val rollbackFile = store.outputBackup
     val installReportFile = File(filesDir, "reports/latest-install-report.txt")
     val exportInstallReport = rememberLauncherForActivityResult(
@@ -919,7 +920,16 @@ fun MainActivity.ModLoaderScreen() {
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Text(installed.displayName, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text(if (installed.enabled) "Enabled · saved in mod library" else "Disabled · saved in mod library", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    val sourceAvailable = store.libraryFileFor(installed).isFile
+                                    Text(
+                                        when {
+                                            sourceAvailable && installed.enabled -> "Enabled · source saved in mod library"
+                                            sourceAvailable -> "Disabled · source saved in mod library"
+                                            else -> "Source deleted · re-add this mod to rebuild or update"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (sourceAvailable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                                    )
                                 }
                                 Text(if (installed.enabled) "ON" else "OFF", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             }
@@ -955,12 +965,48 @@ fun MainActivity.ModLoaderScreen() {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    val libMb = remember(p.updatedAt) { store.librarySize() / (1024 * 1024) }
+                    val libBytes = remember(p.updatedAt, rollbackRefresh) { store.librarySize() }
+                    val libMb = libBytes / (1024 * 1024)
                     Text(
                         "Follow these steps in order. This is separate from first-time Patch & Install.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Saved mod sources: ${p.mods.size} entries · ${"%.1f".format(libBytes / (1024.0 * 1024.0))} MB",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    OutlinedButton(
+                        onClick = { confirmDeleteSavedModSources = true },
+                        enabled = !busy && !staging && !rollbackBusy && libBytes > 0L,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) { Text("Delete all saved mod files & free ${"%.1f".format(libBytes / (1024.0 * 1024.0))} MB") }
+                    if (confirmDeleteSavedModSources) {
+                        AlertDialog(
+                            onDismissRequest = { confirmDeleteSavedModSources = false },
+                            title = { Text("Delete all saved mod source files?") },
+                            text = {
+                                Text(
+                                    "This permanently deletes ${p.mods.size} saved mod source entries (${"%.1f".format(libBytes / (1024.0 * 1024.0))} MB). It keeps your installed game HTML, stock HTML reference, saved setup, installed-mod names/versions, last-install log, asset manifest and rollback backup. You will need to add the mod files again before rebuilding or updating the game. This cannot be undone."
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    confirmDeleteSavedModSources = false
+                                    val (freed, deleted) = store.deleteAllSavedModSources()
+                                    rollbackRefresh++
+                                    profile = store.loadProfile()
+                                    JobBus.log("Deleted $deleted saved mod source file(s); freed ~${"%.1f".format(freed / (1024.0 * 1024.0))} MB. Installed HTML, setup, mod-list metadata, log and rollback were preserved. Re-add mod files before rebuilding/updating.")
+                                }) { Text("Delete saved mod files", color = MaterialTheme.colorScheme.error) }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmDeleteSavedModSources = false }) { Text("Cancel") }
+                            },
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Text("STEP 1 · STOCK / ORIGINAL HTML", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
                     SelectRow(
