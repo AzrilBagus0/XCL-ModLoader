@@ -95,6 +95,7 @@ class SetupStore(context: Context) {
                 appendLine("   Version: ${ModMatcher.version(mod.displayName) ?: "unknown"}")
                 appendLine("   Enabled: ${mod.enabled}")
                 appendLine("   Library file: ${mod.libraryFile}")
+                appendLine("   Source status: ${if (libraryFileFor(mod).isFile) "available" else "deleted; re-import required for rebuild/update"}")
                 appendLine("   Installed at: ${mod.installedAt}")
             }
             appendLine("--------------------------------------------------")
@@ -160,6 +161,28 @@ class SetupStore(context: Context) {
     }
 
     fun librarySize(): Long = library.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+
+    /**
+     * Deletes every saved mod source file while deliberately preserving the setup profile,
+     * installed-mod registry, last-install log, stock/modded HTML references, asset manifest,
+     * and rollback backup. The mod entries remain visible as metadata, but cannot be rebuilt
+     * until their source files are imported again.
+     */
+    fun deleteAllSavedModSources(): Pair<Long, Int> {
+        var freed = 0L
+        var deleted = 0
+        library.listFiles()?.forEach { file ->
+            if (!file.isFile) return@forEach
+            val size = file.length()
+            if (file.delete()) {
+                freed += size
+                deleted++
+            }
+        }
+        // Refresh the human-readable log so it does not imply the source copies still exist.
+        loadProfile()?.let { writeModListLog(it) }
+        return freed to deleted
+    }
 
     fun clearAll() {
         profileFile.delete()
