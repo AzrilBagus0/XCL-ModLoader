@@ -24,9 +24,19 @@ This tab separates two different update jobs into separate cards.
 
 ### Update Installed Mods
 
-Use this when the X-Change Life game version stays the same. Add/update files from the **Mods** tab, choose updated mod files directly, or select a watched updates folder. XCL matches files to installed mods by stable mod name and version. Matching files replace their previous entry; unmatched files are added as new mods. Clearly older named versions are skipped to prevent accidental downgrades.
+Use this when the X-Change Life game version stays the same. This is a separate workflow from the first-time **Patch & install** process. Follow the required order:
 
-After reviewing matches, choose **Apply Matches & Create New Game HTML** or **Replace Mods & Create Updated HTML**. XCL rebuilds from the saved original game HTML and the complete updated mod set, writes to a new HTML file, and leaves the previous modded HTML untouched.
+1. Select the **stock/original X-Change Life HTML**.
+2. Select the **previous XCL-modded HTML** created by the last successful Patch & install.
+3. XCL scans the previous HTML for the `__mods__` passage and `(MODDED)` marker, then reads the embedded mod names. It also loads the exact source-file list from `files/reports/latest-mod-list.txt`, generated after the last successful install.
+4. Review the old mod list shown in the Updates tab and in the Log.
+5. Select the new or updated mod files. XCL compares their stable names with the saved old-mod registry.
+6. Matching mod identity = replace the old source file; no match = add a new mod. Older named versions are skipped rather than silently downgrading.
+7. Tap **Replace Old Mods & Install New HTML**, choose a new output filename, and let XCL rebuild from the selected stock HTML plus the complete updated mod collection.
+
+The selected previous modded HTML is inspected for confirmation; it is not used as the rebuild base. The selected stock HTML is the rebuild base, preventing old embedded mod code from being applied twice. The previous modded HTML remains untouched as a backup/reference. The saved registry and mod library change only after a successful rebuild.
+
+The last successful first-time **Patch & install** writes a readable mod list to `files/reports/latest-mod-list.txt`, appends the list to `latest-install-report.txt`, and prints every saved mod, ID, version, and enabled state at the end of the in-app Log.
 
 ### Update X-Change Life Game
 
