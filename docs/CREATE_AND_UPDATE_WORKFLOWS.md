@@ -53,3 +53,7 @@ Use **Tools** for rollback recovery, export, install reports, and logs. The temp
 - Updated HTML is written to a separate output file; the previous modded HTML remains untouched.
 - The saved setup and installed mod library are updated only after a successful rebuild.
 - A lower version identified by the filename is not silently installed as an update.
+
+### Delete saved mod source files (storage cleanup)
+
+The Updates tab displays the actual size of the private saved mod library and offers a separate **Delete all saved mod files** action. It requires confirmation and deletes only files inside the app-private `files/setup/library` directory. It preserves the saved setup profile, installed-mod registry entries, stock and modded HTML references, latest mod-list log, asset manifest, and rollback backup. The installed-mod entries remain visible but are marked **Source deleted**; re-import those mod files before rebuilding or updating. This is intentionally different from **Clear temporary cache**, which only removes disposable staging data. Deleting saved mod sources is permanent and does not delete the game HTML.
