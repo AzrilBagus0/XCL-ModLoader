@@ -1,4 +1,4 @@
-# XCL Mod Loader for Android — v3.5 Direct file mode + parallel copy
+# XCL Mod Loader for Android — v3.7.0 Tabbed Update Workflows
 
 Android port of the X-Change Life mod loader. This release is based on the uploaded V2 project and preserves its existing core patcher, UI, Android resources, Gradle wrapper, and storage workflow.
 
@@ -22,36 +22,26 @@ Android port of the X-Change Life mod loader. This release is based on the uploa
 - GitHub Actions workflow that runs unit tests before assembling a debug APK.
 - **Foreground service for background running**: the patch + asset-install job runs as a `dataSync` foreground service with an ongoing notification. It continues with the screen off, on the lock screen, and after the app is swiped away from Recents. On Android 13+ the app requests the notification permission so progress stays visible.
 
-## Update modded game (v3.1)
+## Clear four-tab workflow (Build · Mods · Updates · Tools)
 
-The patcher rewrites the game HTML, so a modded file must never be patched a second time. This version
-automates the safe way: **rebuild from the original game HTML plus the saved mod set**.
+The main screen separates tasks into four tabs to reduce confusion:
 
-After every successful *Patch & install* the app saves your setup (original game file, game folder, output
-file, mod order) and keeps a private copy of each mod. The **Update modded game** card then offers:
+- **Build:** choose the original X-Change Life HTML and game assets folder. The fixed **Patch & install** action creates the first modded HTML.
+- **Mods:** add files for a first build, or use **Add / Update Mod Files** when a saved setup already exists. The app compares incoming filenames against the saved installed-mod registry. A matching stable mod name is queued as a replacement; an unmatched file is queued as a new mod. The tab also lists the mods registered to the saved modded HTML.
+- **Updates:** review queued mod replacements/additions, scan a watched folder, or choose update files. XCL rebuilds from the saved original game HTML plus the complete updated mod collection and writes a **new HTML file**, leaving the previous modded HTML untouched. A clearly separate **Update X-Change Life Game** card is used only when selecting a newer original game HTML.
+- **Tools:** access rollback recovery, export, install reports, logs, and temporary-cache cleanup.
 
-- **Mod updates folder (watched):** pick the folder you download mods into. When the app opens (or you tap
-  *Check now*) it looks for files that match a saved mod and are newer (higher version in the file name, or
-  modified after the last install). *Update modded game* swaps them in and rebuilds.
-- **Direct file mode switch (fastest):** turn it on and allow “All files access”; assets are then written straight to the game folder. Falls back to the normal method if that isn't possible.
-- **Parallel copy switch:** copies 4 files at the same time (on by default; turn off if the phone gets hot or unstable).
-- **Faster switch:** skips files this loader already installed with the same size (on by default; turn off to rewrite everything).
-- **Auto-update switch:** starts that rebuild by itself when a newer file is found at app open. Off by default.
-  It does not run while the app is closed — there is no internet or background watcher.
-- **Pick update files:** choose new mod files by hand. Files that match a saved mod replace it; others are added.
-- **New game HTML:** pick a new original game file; the saved mods are re-applied to it.
-- **New game HTML → save as new modded file (optional):** pick the new unmodded game HTML and a name for the new output; the saved mods are applied to it and written as a brand-new modded HTML. The previous modded HTML is left untouched.
-- **Rebuild now:** re-run with the saved setup unchanged.
+Matching uses the stable mod filename key (version and copy suffixes are ignored). A lower version detectable in the selected filename is skipped to avoid accidental downgrade. The saved registry is authoritative for mods managed by this XCL installation; arbitrary third-party mods embedded in an HTML cannot be reconstructed if their source files/metadata are unavailable.
+
+The watched folder can be checked automatically when the app opens or manually with **Check for Mod Updates**. Detection never silently overwrites the current HTML: the user reviews the detected files and chooses a new output HTML before rebuilding.
 
 Safety:
-- The current patched HTML is copied temporarily into app-private storage and restored automatically if the rebuild fails; this temporary file is deleted after a successful update.
-- Assets are tracked per mod. Files an old mod version installed that the new one no longer ships are backed up
-  into `XCL_Backups/<time>` and deleted — or, if the mod had overwritten an original game file, the original is
-  restored. Switch this off with *Remove files an old mod version installed…*.
-- Only files this loader installed are ever removed. Assets installed before v3.1 are not tracked.
-- Matching is by file name (version numbers and copy markers are ignored). Renamed mods are treated as new.
-- Saved mod copies use phone storage; *Forget saved setup* frees it.
-- Not verified on a device in this build. Run the GitHub Actions build and test with a copy of your game first.
+- Mod updates and game-version updates are separate cards in the Updates tab.
+- Mod update outputs are written to a new HTML file; the previous modded HTML remains unchanged.
+- The saved setup and mod library are committed only after a successful rebuild.
+- A temporary rollback copy is used for the selected output when applicable; Tools contains recovery and export actions.
+- Assets are tracked per mod. Files an old mod version installed that the new one no longer ships are backed up into `XCL_Backups/<time>` and removed, or the original is restored where tracked. This can be disabled with the stale-asset setting.
+- Version detection is best-effort. If a filename has no parseable version, XCL uses the selected file as a replacement candidate and reports errors during processing.
 
 ## Important behavior and limitations
 
@@ -68,11 +58,11 @@ Safety:
 1. Build and install the debug APK.
 2. Select the original game HTML file.
 3. Select the game resource folder using Android's folder picker and grant access.
-4. Add supported `.xcl`, `.zip`, `.twee` or `.js` mods.
+4. Open **Mods** and add supported `.xcl`, `.zip`, `.twee`, `.js`, or `.txt` mods.
 5. Arrange mod order and enable the mods to apply.
-6. Run the patch/install action.
+6. Return to **Build** and run **Patch & install**.
 7. Save the patched HTML inside the selected game folder so relative asset paths resolve.
-8. Open the patched HTML using JoiPlay or another compatible environment.
+8. Open the patched HTML using JoiPlay or another compatible environment. For later mod/game updates, use the separate cards in **Updates**.
 
 Archive assets are copied using their archive-relative paths. Later enabled mods can replace files installed by earlier mods when the paths match. Existing destination assets are backed up before replacement where the provider permits it.
 
