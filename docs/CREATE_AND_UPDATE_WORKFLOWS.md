@@ -1,28 +1,45 @@
-# X-Change Life: Clear Game and Mod Update Workflows
+# XCL Mod Loader: Separate Build, Mods, Updates, and Tools
 
-## 1. Create a modded game
+The 3.7.0 main screen is split into four tabs so each task has one clear place.
 
-In **Game**, select the original X-Change Life HTML and its game assets folder, add the mods you want, then tap **Create New Modded Game** (or **Patch & install**).
+## 1. Build
 
-## 2. Update the X-Change Life game version
+Use **Build** for the first modded game setup. Select the original X-Change Life HTML and the game's asset folder. Then open **Mods** to add the mods for the first build and return to **Build** to tap **Patch & install**.
 
-Use this only after downloading a newer version of the actual game HTML. In the saved update setup, choose **Select New Game HTML**, then rebuild using the saved mods. The action **Update X-Change Life Game → Save as New HTML** creates a separate output. The existing modded HTML is not used as the destination.
+## 2. Mods
 
-## 3. Update installed mods
+Use **Mods** to add mod files and view the list registered to the saved modded HTML.
 
-Use **Update Installed Mods** when the game version is staying the same and you have newer mod files. Choose a watched updates folder or select replacement mod files, check for updates, then apply the replacements. This workflow should not be used to select a newer game HTML.
+- Before a saved setup exists, **Add mods for new game** stages files for the first build.
+- After a saved setup exists, **Add / Update Mod Files** automatically compares selected file names against the saved installed-mod registry.
+- A matching stable mod name is treated as a replacement candidate.
+- A file with no matching installed mod is treated as a new mod.
+- The selected files are queued for review in **Updates**; the app does not silently overwrite the current HTML.
 
-## 4. Manage installed mods
+The installed list is the XCL saved registry linked to the selected modded HTML. It can reliably identify mods managed by this XCL installation. Arbitrary mods embedded by another tool cannot be reconstructed from HTML alone if their original files and metadata are unavailable.
 
-The Mods section remains the place to add, enable, disable, reorder, and remove mod files.
+## 3. Updates
 
-## Preservation behavior
+This tab separates two different update jobs into separate cards.
 
-- Game-version updates and mod updates are presented as separate actions.
-- Updated game HTML is written to a separate output file; the existing modded HTML remains unchanged.
-- The saved setup and mod list are retained after a successful update.
-- Existing advanced controls, watched-folder scanning, manual mod replacement, compatibility checks, progress reporting, reports, and rollback remain available.
+### Update Installed Mods
 
-## Build note
+Use this when the X-Change Life game version stays the same. Add/update files from the **Mods** tab, choose updated mod files directly, or select a watched updates folder. XCL matches files to installed mods by stable mod name and version. Matching files replace their previous entry; unmatched files are added as new mods. Clearly older named versions are skipped to prevent accidental downgrades.
 
-This source archive is based on XCL-ModLoader 3.6.0 Safe Workflows. Validate the Android build and test both update paths on-device before publishing a release.
+After reviewing matches, choose **Apply Matches & Create New Game HTML** or **Replace Mods & Create Updated HTML**. XCL rebuilds from the saved original game HTML and the complete updated mod set, writes to a new HTML file, and leaves the previous modded HTML untouched.
+
+### Update X-Change Life Game
+
+Use this only after downloading a newer original X-Change Life HTML. Select that new game HTML and create an updated copy. XCL reapplies the saved mod set to the newer game version. This does not update mod files.
+
+## 4. Tools
+
+Use **Tools** for rollback recovery, export, install reports, and logs. The temporary cache cleanup action preserves the saved setup, installed-mod registry, mod library, game HTML, and rollback data.
+
+## Safety and preservation
+
+- Game-version updates and mod-version updates are separate actions.
+- Mod update candidates are reviewed before rebuilding.
+- Updated HTML is written to a separate output file; the previous modded HTML remains untouched.
+- The saved setup and installed mod library are updated only after a successful rebuild.
+- A lower version identified by the filename is not silently installed as an update.
