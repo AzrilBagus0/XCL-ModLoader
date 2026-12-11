@@ -28,12 +28,12 @@ The main screen separates tasks into four tabs to reduce confusion:
 
 - **Build:** choose the original X-Change Life HTML and game assets folder. The fixed **Patch & install** action creates the first modded HTML.
 - **Mods:** add files for a first build, or use **Add / Update Mod Files** when a saved setup already exists. The app compares incoming filenames against the saved installed-mod registry. A matching stable mod name is queued as a replacement; an unmatched file is queued as a new mod. The tab also lists the mods registered to the saved modded HTML.
-- **Updates:** review queued mod replacements/additions, scan a watched folder, or choose update files. XCL rebuilds from the saved original game HTML plus the complete updated mod collection and writes a **new HTML file**, leaving the previous modded HTML untouched. A clearly separate **Update X-Change Life Game** card is used only when selecting a newer original game HTML.
+- **Updates:** for a mod update, first select the **stock/original HTML**, then select the **previous modded HTML**. XCL scans the old HTML for its embedded mod-list passage/marker and reads the last successful install manifest before allowing new mod files to be selected. Matching mod identities replace old source files; unmatched files are added. XCL rebuilds from the selected stock HTML plus the complete updated mod collection and writes a **new HTML file**, leaving the previous modded HTML untouched. A separate **Update X-Change Life Game** card handles a newer stock game version.
 - **Tools:** access rollback recovery, export, install reports, logs, and temporary-cache cleanup.
 
 Matching uses the stable mod filename key (version and copy suffixes are ignored). A lower version detectable in the selected filename is skipped to avoid accidental downgrade. The saved registry is authoritative for mods managed by this XCL installation; arbitrary third-party mods embedded in an HTML cannot be reconstructed if their source files/metadata are unavailable.
 
-The watched folder can be checked automatically when the app opens or manually with **Check for Mod Updates**. Detection never silently overwrites the current HTML: the user reviews the detected files and chooses a new output HTML before rebuilding.
+The watched folder can be checked automatically when the app opens or manually with **Check for Mod Updates**. Detection never silently overwrites the current HTML: the user reviews the detected files and chooses a new output HTML before rebuilding. After every successful first-time Patch & install, XCL saves `files/reports/latest-mod-list.txt`, appends the installed mod list to the complete install report, and prints the mod names, IDs, versions, and enabled states at the end of the Log.
 
 Safety:
 - Mod updates and game-version updates are separate cards in the Updates tab.
