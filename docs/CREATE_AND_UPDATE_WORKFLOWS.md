@@ -8,7 +8,7 @@ Use **Build** for the first modded game setup. Select the original X-Change Life
 
 ## 2. Mods
 
-Use **Mods** to add mod files and view the list registered to the saved modded HTML.
+Use **Mods** to add mod files and view the list registered to the saved modded HTML. This tab is available before and after the first build; it is not locked by the Build tab.
 
 - Before a saved setup exists, **Add mods for new game** stages files for the first build.
 - After a saved setup exists, **Add / Update Mod Files** automatically compares selected file names against the saved installed-mod registry.
@@ -19,6 +19,8 @@ Use **Mods** to add mod files and view the list registered to the saved modded H
 The installed list is the XCL saved registry linked to the selected modded HTML. It can reliably identify mods managed by this XCL installation. Arbitrary mods embedded by another tool cannot be reconstructed from HTML alone if their original files and metadata are unavailable.
 
 ## 3. Updates
+
+This tab is available before and after the first build. Without a saved profile, you can still select stock HTML, select and scan a previous XCL-modded HTML, inspect any embedded mod names, and queue new mod files. The final rebuild action requires the saved installation manifest and private source library so the loader can preserve all previously managed mods; the app explains this prerequisite rather than hiding or locking the tab.
 
 This tab separates two different update jobs into separate cards.
 
@@ -44,7 +46,7 @@ Use this only after downloading a newer original X-Change Life HTML. Select that
 
 ## 4. Tools
 
-Use **Tools** for rollback recovery, export, install reports, and logs. The temporary cache cleanup action preserves the saved setup, installed-mod registry, mod library, game HTML, and rollback data.
+Use **Tools** for rollback recovery, export, install reports, and logs. This tab remains navigable independently of whether a saved build profile exists; actions that need a previous installation explain their prerequisite. The temporary cache cleanup action preserves the saved setup, installed-mod registry, mod library, game HTML, and rollback data.
 
 ## Safety and preservation
 
