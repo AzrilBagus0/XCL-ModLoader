@@ -555,7 +555,7 @@ fun MainActivity.ModLoaderScreen() {
         manual: List<Pair<Uri, String>>,
     ) {
         val saved = profile ?: run {
-            JobBus.log("Create and save a modded game setup before updating installed mods.")
+            JobBus.log("The Update tab is available without a saved profile, but rebuilding requires the mod source library and installation manifest from a successful Patch & Install. Run Patch & Install once, or restore the matching XCL setup before applying replacements.")
             return
         }
         if (updateStockHtml == null) {
@@ -960,12 +960,13 @@ fun MainActivity.ModLoaderScreen() {
                 val p = profile
                 if (p == null) {
                     Text(
-                        "No saved update setup was found on this installation. Build with the latest XCL Mod Loader, select the original game HTML and game folder, add your mods, then run Patch & install again. After completion, the Log must say ‘Setup saved’. If it does not, open the Log and share the setup-saving error.",
+                        "No saved build profile is linked yet. You can still select stock HTML, scan a previous XCL-modded HTML, inspect its mod list and queue replacement files here. Rebuilding all existing mods requires their saved source files from a successful Patch & Install.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                } else {
-                    val libBytes = remember(p.updatedAt, rollbackRefresh) { store.librarySize() }
+                }
+                val savedMods = p?.mods.orEmpty()
+                val libBytes = remember(p?.updatedAt, rollbackRefresh) { store.librarySize() }
                     val libMb = libBytes / (1024 * 1024)
                     Text(
                         "Follow these steps in order. This is separate from first-time Patch & Install.",
@@ -974,7 +975,7 @@ fun MainActivity.ModLoaderScreen() {
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Saved mod sources: ${p.mods.size} entries · ${"%.1f".format(libBytes / (1024.0 * 1024.0))} MB",
+                        "Saved mod sources: ${savedMods.size} entries · ${"%.1f".format(libBytes / (1024.0 * 1024.0))} MB",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -990,7 +991,7 @@ fun MainActivity.ModLoaderScreen() {
                             title = { Text("Delete all saved mod source files?") },
                             text = {
                                 Text(
-                                    "This permanently deletes ${p.mods.size} saved mod source entries (${"%.1f".format(libBytes / (1024.0 * 1024.0))} MB). It keeps your installed game HTML, stock HTML reference, saved setup, installed-mod names/versions, last-install log, asset manifest and rollback backup. You will need to add the mod files again before rebuilding or updating the game. This cannot be undone."
+                                    "This permanently deletes ${savedMods.size} saved mod source entries (${"%.1f".format(libBytes / (1024.0 * 1024.0))} MB). It keeps your installed game HTML, stock HTML reference, saved setup, installed-mod names/versions, last-install log, asset manifest and rollback backup. You will need to add the mod files again before rebuilding or updating the game. This cannot be undone."
                                 )
                             },
                             confirmButton = {
@@ -1037,9 +1038,9 @@ fun MainActivity.ModLoaderScreen() {
                             updateEmbeddedMods.forEach { embeddedName ->
                                 Text("• $embeddedName", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
-                        } else if (p.mods.isNotEmpty()) {
+                        } else if (savedMods.isNotEmpty()) {
                             Text("The HTML contains the XCL marker, but no readable mod names were extracted. Showing the saved last-install registry:", style = MaterialTheme.typography.labelSmall)
-                            p.mods.forEach { oldMod ->
+                            savedMods.forEach { oldMod ->
                                 Text("• ${oldMod.displayName}  ${if (oldMod.enabled) "[ON]" else "[OFF]"}", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         } else {
@@ -1060,7 +1061,7 @@ fun MainActivity.ModLoaderScreen() {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("New mod files ready to match", fontWeight = FontWeight.SemiBold)
                                 pendingAddUpdates.forEach { (_, fileName) ->
-                                    val old = p.mods.firstOrNull { it.slot == ModMatcher.slotKey(fileName) }
+                                    val old = savedMods.firstOrNull { it.slot == ModMatcher.slotKey(fileName) }
                                     Text(
                                         if (old != null) "Replace ${old.displayName} → $fileName" else "Add new mod: $fileName",
                                         style = MaterialTheme.typography.bodySmall,
@@ -1070,7 +1071,7 @@ fun MainActivity.ModLoaderScreen() {
                                 }
                                 Button(
                                     onClick = { requestModUpdateOutput(emptyList(), pendingAddUpdates) },
-                                    enabled = !busy && !staging && !rollbackBusy && updateModdedHtmlVerified && updateStockHtml != null,
+                                    enabled = profile != null && !busy && !staging && !rollbackBusy && updateModdedHtmlVerified && updateStockHtml != null,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text("Replace Old Mods & Install New HTML") }
                                 TextButton(onClick = { pendingAddUpdates = emptyList() }, enabled = !busy && !staging) {
@@ -1082,11 +1083,11 @@ fun MainActivity.ModLoaderScreen() {
                     }
                     val cacheBytes = remember(rollbackRefresh) { CacheCleaner.temporaryCacheSize(this@ModLoaderScreen) }
                     val cacheMb = "%.1f".format(cacheBytes / (1024.0 * 1024.0))
-                    val folderLabel = remember(p.updatesFolderUri) {
-                        p.updatesFolderUri?.let { DocumentFile.fromTreeUri(this@ModLoaderScreen, Uri.parse(it))?.name }
+                    val folderLabel = remember(p?.updatesFolderUri) {
+                        p?.updatesFolderUri?.let { DocumentFile.fromTreeUri(this@ModLoaderScreen, Uri.parse(it))?.name }
                     }
                     Text(
-                        "Last Patch & Install: ${p.gameName} · ${p.mods.count { it.enabled }} mod(s) saved · ${libMb} MB",
+                        "Last Patch & Install: ${p?.gameName ?: "No saved game profile"} · ${savedMods.count { it.enabled }} mod(s) saved · ${libMb} MB",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
@@ -1114,11 +1115,11 @@ fun MainActivity.ModLoaderScreen() {
                         Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = { requestModUpdateOutput(detected, emptyList()) },
-                            enabled = !busy && !staging && updateModdedHtmlVerified && updateStockHtml != null,
+                            enabled = profile != null && !busy && !staging && updateModdedHtmlVerified && updateStockHtml != null,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                         ) { Text("Replace Old Mods & Install New HTML (${detected.size})") }
-                    } else if (p.updatesFolderUri != null && !scanning) {
+                    } else if (p?.updatesFolderUri != null && !scanning) {
                         Text(
                             "No newer mod files found in that folder.",
                             style = MaterialTheme.typography.labelMedium,
@@ -1130,14 +1131,14 @@ fun MainActivity.ModLoaderScreen() {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         FilledTonalButton(
                             onClick = { manualScanRequested = true; resumeTick++ },
-                            enabled = !busy && p.updatesFolderUri != null,
+                            enabled = !busy && p?.updatesFolderUri != null,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         ) { Text("Check for Mod Updates") }
                         FilledTonalButton(
                             onClick = { pickUpdateFiles.launch(arrayOf("*/*")) },
-                            enabled = !busy && !staging && updateModdedHtmlVerified && updateStockHtml != null,
+                            enabled = profile != null && !busy && !staging && updateModdedHtmlVerified && updateStockHtml != null,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
@@ -1222,7 +1223,6 @@ fun MainActivity.ModLoaderScreen() {
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
                     ) { Text("Rebuild Current Game & Mods as New HTML") }
-                }
             }
 
             if (selectedTab == 3) {
